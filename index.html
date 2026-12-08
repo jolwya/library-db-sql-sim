@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>library_db — MySQL Terminal Exam Simulator</title>
+  <link rel="stylesheet" href="styles.css?v=3" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Window Bar -->
+    <header class="terminal-topbar">
+      <div class="topbar-left">
+        <div class="window-dots" aria-hidden="true">
+          <span class="dot dot-red"></span>
+          <span class="dot dot-yellow"></span>
+          <span class="dot dot-green"></span>
+        </div>
+        <span class="topbar-title">mysql -u root -p library_db</span>
+        <span class="badge-db" id="db-indicator">DB: library_db</span>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="mode-switch" role="group" aria-label="Simulator Mode">
+          <button type="button" class="mode-btn active" id="btn-mode-drill" data-mode="drill">
+            Exam Drill Mode
+          </button>
+          <button type="button" class="mode-btn" id="btn-mode-free" data-mode="free">
+            Free Sandbox
+          </button>
+        </div>
+        <button type="button" class="action-btn" id="btn-reset-db" title="Restore initial 20 books, 11 members, 12 transactions">
+          Reset DB
+        </button>
+        <button type="button" class="action-btn" id="btn-clear-term" title="Clear terminal output">
+          Clear
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left: Interactive MySQL Terminal -->
+      <section class="terminal-pane" aria-label="MySQL Terminal">
+        <div class="terminal-output" id="terminal-output" role="log" aria-live="polite" tabindex="0"></div>
+
+        <form class="terminal-input-bar" id="terminal-form" autocomplete="off">
+          <label for="sql-input" class="prompt-label" id="prompt-label">mysql&gt;</label>
+          <textarea
+            id="sql-input"
+            class="sql-input"
+            rows="1"
+            spellcheck="false"
+            placeholder="Type SQL ending with ; (e.g. SELECT * FROM books; or HELP;)"
+            aria-label="MySQL command input"
+          ></textarea>
+          <button type="submit" class="run-btn" title="Execute SQL (Enter)">Run ↵</button>
+        </form>
+        <div class="terminal-hints-bar">
+          <span><kbd>Enter</kbd> Run (when ending in <code>;</code>)</span>
+          <span><kbd>Shift</kbd>+<kbd>Enter</kbd> New line</span>
+          <span><kbd>↑</kbd><kbd>↓</kbd> History</span>
+          <span><kbd>Tab</kbd> Autocomplete</span>
+          <span>Type <code>HELP;</code> or <code>CLEAR;</code></span>
+        </div>
+      </section>
+
+      <!-- Right: Exam Drill & Schema Sidebar -->
+      <aside class="side-pane" aria-label="Practice Drills and Schema Reference">
+        <!-- Drill Card (visible in Drill Mode) -->
+        <section class="panel drill-panel" id="drill-panel">
+          <div class="phase-stepper" role="group" aria-label="Exam Phases">
+            <button type="button" class="phase-pill active" id="btn-phase-crud" data-phase="crud">
+              1. CRUD Test <span class="phase-count" id="phase-crud-count">0/7</span>
+            </button>
+            <span class="phase-arrow" aria-hidden="true">→</span>
+            <button type="button" class="phase-pill" id="btn-phase-error" data-phase="error">
+              2. Error Drills <span class="phase-count" id="phase-error-count">0/17</span>
+            </button>
+          </div>
+
+          <div class="panel-header">
+            <div class="drill-meta">
+              <span class="drill-tag" id="drill-tag">CRUD</span>
+              <span class="drill-counter" id="drill-counter">Drill 1 / 7</span>
+            </div>
+            <div class="drill-nav">
+              <button type="button" class="mini-btn" id="btn-prev-drill" title="Previous drill">←</button>
+              <button type="button" class="mini-btn" id="btn-random-drill" title="Randomize drill">🎲 Random</button>
+              <button type="button" class="mini-btn" id="btn-next-drill" title="Next drill">→</button>
+            </div>
+          </div>
+
+          <h2 class="drill-title" id="drill-title">Loading drill...</h2>
+          <p class="drill-desc" id="drill-desc"></p>
+
+          <div class="drill-status" id="drill-status" hidden></div>
+
+          <div class="drill-controls">
+            <button type="button" class="secondary-btn" id="btn-toggle-hint">Show Hint</button>
+            <button type="button" class="secondary-btn" id="btn-toggle-solution">Show Solution</button>
+            <button type="button" class="primary-btn" id="btn-use-solution" hidden>Paste into Terminal</button>
+            <button type="button" class="next-phase-btn" id="btn-next-phase" hidden>Start Phase 2: Error Drills →</button>
+          </div>
+
+          <div class="drill-reveal" id="drill-hint-box" hidden>
+            <strong>Hint:</strong> <span id="drill-hint-text"></span>
+          </div>
+          <pre class="drill-solution" id="drill-solution-box" hidden></pre>
+
+          <div class="drill-progress-row">
+            <span id="drill-score">Total Completed: 0 / 24</span>
+            <span class="filter-wrap">
+              <label for="drill-filter">Order:</label>
+              <select id="drill-filter">
+                <option value="guided">Guided (CRUD → Random Errors)</option>
+                <option value="crud">Phase 1: CRUD Only</option>
+                <option value="error">Phase 2: Errors Only (Random)</option>
+                <option value="all">All Sequential</option>
+              </select>
+            </span>
+          </div>
+        </section>
+
+        <!-- Schema & Quick Commands Reference -->
+        <section class="panel schema-panel">
+          <div class="panel-header">
+            <h2 class="panel-title">Schema &amp; Rules</h2>
+            <div class="table-tabs" role="tablist" aria-label="Database Tables">
+              <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-table="books">books</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-table="members">members</button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-table="transactions">transactions</button>
+            </div>
+          </div>
+
+          <div class="quick-actions">
+            <button type="button" class="chip-btn" id="btn-quick-select">SELECT *</button>
+            <button type="button" class="chip-btn" id="btn-quick-desc">DESCRIBE</button>
+            <button type="button" class="chip-btn" id="btn-quick-show">SHOW CREATE TABLE</button>
+          </div>
+
+          <div class="schema-content" id="schema-content"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="sql-engine.js?v=3"></script>
+  <script src="app.js?v=3"></script>
+</body>
+</html>
