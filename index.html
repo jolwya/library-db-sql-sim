@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>library_db — MySQL Terminal Exam Simulator</title>
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="app-shell">
@@ -71,11 +71,15 @@
         <section class="panel drill-panel" id="drill-panel">
           <div class="phase-stepper" role="group" aria-label="Exam Phases">
             <button type="button" class="phase-pill active" id="btn-phase-crud" data-phase="crud">
-              1. CRUD Test <span class="phase-count" id="phase-crud-count">0/7</span>
+              1. CRUD <span class="phase-count" id="phase-crud-count">0/7</span>
             </button>
             <span class="phase-arrow" aria-hidden="true">→</span>
             <button type="button" class="phase-pill" id="btn-phase-error" data-phase="error">
-              2. Error Drills <span class="phase-count" id="phase-error-count">0/17</span>
+              2. Errors <span class="phase-count" id="phase-error-count">0/17</span>
+            </button>
+            <span class="phase-arrow" aria-hidden="true">→</span>
+            <button type="button" class="phase-pill" id="btn-phase-advanced" data-phase="advanced">
+              3. Joins &amp; DDL <span class="phase-count" id="phase-adv-count">0/8</span>
             </button>
           </div>
 
@@ -113,9 +117,10 @@
             <span class="filter-wrap">
               <label for="drill-filter">Order:</label>
               <select id="drill-filter">
-                <option value="guided">Guided (CRUD → Random Errors)</option>
+                <option value="guided">Guided (CRUD → Random Errors → Joins/DDL)</option>
                 <option value="crud">Phase 1: CRUD Only</option>
                 <option value="error">Phase 2: Errors Only (Random)</option>
+                <option value="advanced">Phase 3: Joins, Views, ALTER, TRUNCATE</option>
                 <option value="all">All Sequential</option>
               </select>
             </span>
@@ -145,7 +150,7 @@
     </main>
   </div>
 
-  <script src="sql-engine.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="sql-engine.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

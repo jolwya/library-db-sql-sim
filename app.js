@@ -222,13 +222,89 @@
       hint: "UPDATE books SET available_copies = 5 WHERE book_id = '9999';",
       solution: "UPDATE books SET available_copies = 5 WHERE book_id = '9999';",
       check: (sql, res) => res.ok && /^(update|delete)\s+/i.test(sql) && res.affectedRows === 0
+    },
+
+    // --- PHASE 3: JOINS, VIEWS, SELECT INTO, ALTER, TRUNCATE (FROM PROF PPTs) ---
+    {
+      id: 'adv-join-who-borrowed',
+      category: 'advanced',
+      title: 'JOIN: Who borrowed what (3-table INNER JOIN)',
+      desc: "Show transaction_id, member name, book title, and loan_date by joining transactions with members and books.",
+      hint: "Join transactions t with members m ON t.member_id = m.member_id and books b ON t.book_id = b.book_id.",
+      solution: "SELECT t.transaction_id, m.name, b.title, t.loan_date\nFROM transactions t\nINNER JOIN members m ON t.member_id = m.member_id\nINNER JOIN books b ON t.book_id = b.book_id;",
+      check: (sql, res) => res.ok && res.hasJoin && /members/i.test(sql) && /books/i.test(sql)
+    },
+    {
+      id: 'adv-join-overdue',
+      category: 'advanced',
+      title: 'JOIN: Currently overdue loans',
+      desc: "List transaction_id, member name, book title, and due_date for all unreturned loans (return_date IS NULL) whose due_date is before CURRENT_DATE.",
+      hint: "Add WHERE t.return_date IS NULL AND t.due_date < CURRENT_DATE to your 3-table JOIN.",
+      solution: "SELECT t.transaction_id, m.name, b.title, t.due_date\nFROM transactions t\nINNER JOIN members m ON t.member_id = m.member_id\nINNER JOIN books b ON t.book_id = b.book_id\nWHERE t.return_date IS NULL AND t.due_date < CURRENT_DATE;",
+      check: (sql, res) => res.ok && res.hasJoin && /is\s+null/i.test(sql) && /due_date\s*</i.test(sql)
+    },
+    {
+      id: 'adv-left-join',
+      category: 'advanced',
+      title: 'LEFT JOIN: All books & any loan IDs',
+      desc: "List every book's book_id and title alongside any transaction_id (showing NULL for books never borrowed) using LEFT JOIN.",
+      hint: "SELECT b.book_id, b.title, t.transaction_id FROM books b LEFT JOIN transactions t ON b.book_id = t.book_id;",
+      solution: "SELECT b.book_id, b.title, t.transaction_id\nFROM books b\nLEFT JOIN transactions t ON b.book_id = t.book_id;",
+      check: (sql, res) => res.ok && res.hasJoin && /left\s+(?:outer\s+)?join/i.test(sql)
+    },
+    {
+      id: 'adv-create-view',
+      category: 'advanced',
+      title: 'SQL View: Create an active_loans view',
+      desc: "Create a virtual table (View) named active_loans that shows transaction_id, book_id, member_id, and due_date for unreturned books.",
+      hint: "Use CREATE VIEW active_loans AS SELECT transaction_id, book_id, member_id, due_date FROM transactions WHERE return_date IS NULL;",
+      solution: "CREATE VIEW active_loans AS\nSELECT transaction_id, book_id, member_id, due_date\nFROM transactions\nWHERE return_date IS NULL;",
+      check: (sql, res) => res.ok && /^create\s+(?:or\s+replace\s+)?view\s+/i.test(sql)
+    },
+    {
+      id: 'adv-query-view',
+      category: 'advanced',
+      title: 'SQL View: Query your active_loans view',
+      desc: "Select all rows from the active_loans view (if you haven't created it yet, create it first!).",
+      hint: "SELECT * FROM active_loans;",
+      solution: "SELECT * FROM active_loans;",
+      check: (sql, res) => res.ok && /^select\s+/i.test(sql) && /from\s+active_loans/i.test(sql)
+    },
+    {
+      id: 'adv-copy-table',
+      category: 'advanced',
+      title: 'Copying Tables (SELECT INTO vs MySQL CREATE TABLE AS)',
+      desc: "Your PPT shows SELECT * INTO backup FROM table (SQL Server). In MySQL, use CREATE TABLE books_backup AS SELECT * FROM books WHERE genre = 'Database Management';",
+      hint: "Run CREATE TABLE books_backup AS SELECT * FROM books WHERE genre = 'Database Management';",
+      solution: "CREATE TABLE books_backup AS\nSELECT * FROM books\nWHERE genre = 'Database Management';",
+      check: (sql, res) => res.ok && /^create\s+table\s+/i.test(sql) && /\s+as\s+select\s+/i.test(sql)
+    },
+    {
+      id: 'adv-alter-table',
+      category: 'advanced',
+      title: 'ALTER TABLE: Add a column to books',
+      desc: "Use ALTER TABLE to add a new column named shelf_code with datatype VARCHAR(20) to books.",
+      hint: "ALTER TABLE books ADD shelf_code VARCHAR(20);",
+      solution: "ALTER TABLE books ADD shelf_code VARCHAR(20);",
+      check: (sql, res) => res.ok && /^alter\s+table\s+books\s+add\s+/i.test(sql)
+    },
+    {
+      id: 'adv-truncate-table',
+      category: 'advanced',
+      title: 'TRUNCATE TABLE: Wipe transactions (vs FK block on books)',
+      desc: "Run TRUNCATE TABLE transactions; to empty all rows and reset AUTO_INCREMENT to 1. (Tip: TRUNCATE TABLE books; is blocked by ERROR 1701 because of foreign keys!)",
+      hint: "Type TRUNCATE TABLE transactions; (you can click Reset DB afterward to restore the 12 rows).",
+      solution: "TRUNCATE TABLE transactions;",
+      check: (sql, res) => res.ok && /^truncate\s+/i.test(sql)
     }
   ];
 
   const AUTOCOMPLETE_WORDS = [
     'SELECT', 'FROM', 'WHERE', 'ORDER BY', 'LIMIT', 'INSERT INTO', 'VALUES',
-    'UPDATE', 'SET', 'DELETE FROM', 'DESCRIBE', 'SHOW CREATE TABLE', 'SHOW TABLES',
-    'USE library_db;', 'IS NULL', 'IS NOT NULL', 'LIKE', 'AND', 'OR',
+    'UPDATE', 'SET', 'DELETE FROM', 'INNER JOIN', 'LEFT JOIN', 'ON',
+    'CREATE VIEW', 'DROP VIEW', 'CREATE TABLE', 'ALTER TABLE', 'ADD', 'DROP COLUMN', 'MODIFY COLUMN', 'TRUNCATE TABLE',
+    'DESCRIBE', 'SHOW CREATE TABLE', 'SHOW TABLES',
+    'USE library_db;', 'IS NULL', 'IS NOT NULL', 'CURRENT_DATE', 'LIKE', 'AND', 'OR',
     'books', 'members', 'transactions',
     'book_id', 'title', 'author', 'isbn', 'genre', 'format_type', 'publication_date', 'available_copies',
     'member_id', 'name', 'contact_info', 'membership_type',
@@ -267,8 +343,10 @@
   const btnNextPhase = document.getElementById('btn-next-phase');
   const btnPhaseCrud = document.getElementById('btn-phase-crud');
   const btnPhaseError = document.getElementById('btn-phase-error');
+  const btnPhaseAdvanced = document.getElementById('btn-phase-advanced');
   const phaseCrudCount = document.getElementById('phase-crud-count');
   const phaseErrorCount = document.getElementById('phase-error-count');
+  const phaseAdvCount = document.getElementById('phase-adv-count');
 
   const schemaContent = document.getElementById('schema-content');
   const tabBtns = document.querySelectorAll('.tab-btn');
@@ -288,11 +366,13 @@
   function buildDrillList(mode) {
     const crud = DRILLS.filter((d) => d.category === 'crud');
     const errors = DRILLS.filter((d) => d.category === 'error');
+    const advanced = DRILLS.filter((d) => d.category === 'advanced');
     if (mode === 'crud') return crud;
     if (mode === 'error') return shuffleArray(errors);
+    if (mode === 'advanced') return advanced;
     if (mode === 'all') return [...DRILLS];
-    // 'guided': CRUD in order first, then randomized error drills
-    return [...crud, ...shuffleArray(errors)];
+    // 'guided': CRUD in order, then randomized errors, then Joins/Views/DDL
+    return [...crud, ...shuffleArray(errors), ...advanced];
   }
 
   // State
@@ -409,23 +489,27 @@
   function updateScore() {
     const crudTotal = DRILLS.filter((d) => d.category === 'crud').length;
     const errorTotal = DRILLS.filter((d) => d.category === 'error').length;
+    const advTotal = DRILLS.filter((d) => d.category === 'advanced').length;
     const crudDone = DRILLS.filter((d) => d.category === 'crud' && completedDrills.has(d.id)).length;
     const errorDone = DRILLS.filter((d) => d.category === 'error' && completedDrills.has(d.id)).length;
+    const advDone = DRILLS.filter((d) => d.category === 'advanced' && completedDrills.has(d.id)).length;
 
     drillScore.textContent = `Total Completed: ${completedDrills.size} / ${DRILLS.length}`;
     phaseCrudCount.textContent = `${crudDone}/${crudTotal}`;
     phaseErrorCount.textContent = `${errorDone}/${errorTotal}`;
+    phaseAdvCount.textContent = `${advDone}/${advTotal}`;
 
     btnPhaseCrud.classList.toggle('done', crudDone === crudTotal);
     btnPhaseError.classList.toggle('done', errorDone === errorTotal);
+    btnPhaseAdvanced.classList.toggle('done', advDone === advTotal);
 
     const current = filteredDrills[currentDrillIndex];
     if (current) {
       btnPhaseCrud.classList.toggle('active', current.category === 'crud');
       btnPhaseError.classList.toggle('active', current.category === 'error');
+      btnPhaseAdvanced.classList.toggle('active', current.category === 'advanced');
     }
 
-    // Show "Start Phase 2: Error Drills" button when on a CRUD drill and either all CRUD are done or on the last CRUD drill
     const isOnCrud = current && current.category === 'crud';
     const hasErrorsInList = filteredDrills.some((d) => d.category === 'error');
     const isLastCrud = isOnCrud && filteredDrills[currentDrillIndex + 1]?.category === 'error';
@@ -437,7 +521,7 @@
     if (currentDrillIndex >= filteredDrills.length) currentDrillIndex = 0;
     const d = filteredDrills[currentDrillIndex];
 
-    drillTag.textContent = d.category === 'crud' ? 'PHASE 1 · CRUD' : 'PHASE 2 · ERROR';
+    drillTag.textContent = d.category === 'crud' ? 'PHASE 1 · CRUD' : d.category === 'error' ? 'PHASE 2 · ERROR' : 'PHASE 3 · JOINS & DDL';
     drillTag.className = `drill-tag ${d.category === 'error' ? 'tag-error' : 'tag-crud'}`;
     drillCounter.textContent = `Drill ${currentDrillIndex + 1} / ${filteredDrills.length}`;
     drillTitle.textContent = d.title;
@@ -657,6 +741,7 @@
 
   btnPhaseCrud.addEventListener('click', () => jumpToPhase('crud'));
   btnPhaseError.addEventListener('click', () => jumpToPhase('error'));
+  btnPhaseAdvanced.addEventListener('click', () => jumpToPhase('advanced'));
   btnNextPhase.addEventListener('click', () => jumpToPhase('error'));
 
   tabBtns.forEach((btn) => {

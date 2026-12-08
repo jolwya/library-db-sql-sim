@@ -314,11 +314,13 @@
         members: clone(INITIAL_MEMBERS),
         transactions: clone(INITIAL_TRANSACTIONS)
       };
+      this.meta = clone(TABLE_META);
+      this.views = {};
       this.nextTransactionId = 13;
     }
 
     getTableColumns(tableName) {
-      return TABLE_META[tableName].map((c) => c.Field);
+      return (this.meta[tableName] || []).map((c) => c.Field);
     }
 
     evalCondition(row, whereClause, tableName) {
@@ -361,25 +363,31 @@
       // Handle IS NULL / IS NOT NULL
       let m = /^([`a-zA-Z0-9_.]+)\s+IS\s+NOT\s+NULL$/i.exec(expr);
       if (m) {
-        const col = m[1].replace(/`/g, '').split('.').pop();
+        const rawCol = m[1].replace(/`/g, '');
+        const col = rawCol.split('.').pop();
         this.assertColumnExists(tableName, col);
-        return row[col] !== null && row[col] !== undefined;
+        const val = rawCol in row ? row[rawCol] : row[col];
+        return val !== null && val !== undefined;
       }
 
       m = /^([`a-zA-Z0-9_.]+)\s+IS\s+NULL$/i.exec(expr);
       if (m) {
-        const col = m[1].replace(/`/g, '').split('.').pop();
+        const rawCol = m[1].replace(/`/g, '');
+        const col = rawCol.split('.').pop();
         this.assertColumnExists(tableName, col);
-        return row[col] === null || row[col] === undefined;
+        const val = rawCol in row ? row[rawCol] : row[col];
+        return val === null || val === undefined;
       }
 
       // Handle LIKE
       m = /^([`a-zA-Z0-9_.]+)\s+(NOT\s+)?LIKE\s+(.+)$/i.exec(expr);
       if (m) {
-        const col = m[1].replace(/`/g, '').split('.').pop();
+        const rawCol = m[1].replace(/`/g, '');
+        const col = rawCol.split('.').pop();
         this.assertColumnExists(tableName, col);
         const lit = parseLiteral(m[3]);
-        const val = row[col] == null ? '' : String(row[col]);
+        const rawVal = rawCol in row ? row[rawCol] : row[col];
+        const val = rawVal == null ? '' : String(rawVal);
         const matched = likeToRegex(String(lit.value)).test(val);
         return m[2] ? !matched : matched;
       }
@@ -387,11 +395,12 @@
       // Handle comparison operators
       m = /^([`a-zA-Z0-9_.]+)\s*(=|!=|<>|<=|>=|<|>)\s*(.+)$/.exec(expr);
       if (m) {
-        const col = m[1].replace(/`/g, '').split('.').pop();
+        const rawCol = m[1].replace(/`/g, '');
+        const col = rawCol.split('.').pop();
         this.assertColumnExists(tableName, col);
         const op = m[2];
         const lit = parseLiteral(m[3]);
-        const left = row[col];
+        const left = rawCol in row ? row[rawCol] : row[col];
         if (left === null || left === undefined || lit.value === null) return false;
         const lNum = typeof left === 'number' ? left : null;
         const rNum = typeof lit.value === 'number' ? lit.value : null;
@@ -412,6 +421,7 @@
     }
 
     assertColumnExists(tableName, col) {
+      if (!tableName) return;
       const valid = this.getTableColumns(tableName);
       if (!valid.includes(col)) {
         throw { code: 1054, sqlState: '42S22', message: `Unknown column '${col}' in 'where clause'` };
@@ -419,7 +429,7 @@
     }
 
     validateAndCoerceRow(tableName, row, rowIndex, existingRowsOverride = null) {
-      const meta = TABLE_META[tableName];
+      const meta = this.meta[tableName];
       const out = { ...row };
 
       // 1. Check NOT NULL & types & lengths
@@ -638,25 +648,22 @@
         }
 
         if (/^show\s+tables$/i.test(cleaned)) {
-          const rows = [
-            { Tables_in_library_db: 'books' },
-            { Tables_in_library_db: 'members' },
-            { Tables_in_library_db: 'transactions' }
-          ];
-          return { ok: true, type: 'table', output: formatAsciiTable(rows, ['Tables_in_library_db']), rowCount: 3 };
+          const allNames = [...Object.keys(this.tables), ...Object.keys(this.views)];
+          const rows = allNames.map((n) => ({ Tables_in_library_db: n }));
+          return { ok: true, type: 'table', output: formatAsciiTable(rows, ['Tables_in_library_db']), rowCount: rows.length };
         }
 
         let m = /^(?:describe|desc)\s+([`a-zA-Z0-9_]+)$/i.exec(cleaned);
         if (m) {
           const tbl = m[1].replace(/`/g, '').toLowerCase();
-          if (!TABLE_META[tbl]) {
+          if (!this.meta[tbl]) {
             throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${tbl}' doesn't exist` };
           }
           return {
             ok: true,
             type: 'table',
-            output: formatAsciiTable(TABLE_META[tbl], ['Field', 'Type', 'Null', 'Key', 'Default', 'Extra']),
-            rowCount: TABLE_META[tbl].length
+            output: formatAsciiTable(this.meta[tbl], ['Field', 'Type', 'Null', 'Key', 'Default', 'Extra']),
+            rowCount: this.meta[tbl].length
           };
         }
 
@@ -668,6 +675,30 @@
           }
           const rows = [{ Table: tbl, 'Create Table': CREATE_TABLE_DDL[tbl] }];
           return { ok: true, type: 'info', output: `Table: ${tbl}\n${CREATE_TABLE_DDL[tbl]}` };
+        }
+
+        if (/^create\s+(?:or\s+replace\s+)?view\s+/i.test(cleaned)) {
+          return this.execCreateView(cleaned);
+        }
+
+        if (/^drop\s+view\s+/i.test(cleaned)) {
+          return this.execDropView(cleaned);
+        }
+
+        if (/^create\s+table\s+([`a-zA-Z0-9_]+)\s+as\s+(select\s+[\s\S]+)$/i.test(cleaned)) {
+          return this.execCreateTableAs(cleaned);
+        }
+
+        if (/^drop\s+table\s+/i.test(cleaned)) {
+          return this.execDropTable(cleaned);
+        }
+
+        if (/^alter\s+table\s+/i.test(cleaned)) {
+          return this.execAlterTable(cleaned);
+        }
+
+        if (/^truncate\s+/i.test(cleaned)) {
+          return this.execTruncate(cleaned);
         }
 
         if (/^select\s+/i.test(cleaned)) {
@@ -713,66 +744,329 @@
       }
     }
 
+    execCreateView(sql) {
+      const m = /^create\s+(?:or\s+replace\s+)?view\s+([`a-zA-Z0-9_]+)\s+as\s+([\s\S]+)$/i.exec(sql);
+      if (!m) {
+        throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${sql.slice(0, 35)}'` };
+      }
+      const viewName = m[1].replace(/`/g, '').toLowerCase();
+      const selectSql = m[2].trim();
+      if (!/^select\s+/i.test(selectSql)) {
+        throw { code: 1064, sqlState: '42000', message: 'View definition must be a SELECT statement' };
+      }
+      this.execSelect(selectSql); // Validate view query
+      this.views[viewName] = selectSql;
+      return { ok: true, type: 'ok', view: viewName, output: 'Query OK, 0 rows affected (0.00 sec)' };
+    }
+
+    execDropView(sql) {
+      const m = /^drop\s+view\s+(if\s+exists\s+)?([`a-zA-Z0-9_]+)$/i.exec(sql);
+      if (!m) {
+        throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${sql.slice(0, 35)}'` };
+      }
+      const ifExists = Boolean(m[1]);
+      const viewName = m[2].replace(/`/g, '').toLowerCase();
+      if (!this.views[viewName]) {
+        if (ifExists) return { ok: true, type: 'ok', output: 'Query OK, 0 rows affected, 1 warning (0.00 sec)' };
+        throw { code: 1051, sqlState: '42S02', message: `Unknown table 'library_db.${viewName}'` };
+      }
+      delete this.views[viewName];
+      return { ok: true, type: 'ok', view: viewName, output: 'Query OK, 0 rows affected (0.00 sec)' };
+    }
+
+    execCreateTableAs(sql) {
+      const m = /^create\s+table\s+([`a-zA-Z0-9_]+)\s+as\s+([\s\S]+)$/i.exec(sql);
+      const newTbl = m[1].replace(/`/g, '').toLowerCase();
+      if (this.tables[newTbl]) {
+        throw { code: 1050, sqlState: '42S01', message: `Table '${newTbl}' already exists` };
+      }
+      const res = this.execSelect(m[2].trim());
+      const cols = res.columns || (res.rows[0] ? Object.keys(res.rows[0]) : []);
+      this.tables[newTbl] = clone(res.rows);
+      this.meta[newTbl] = cols.map((c) => ({ Field: c, Type: 'varchar(255)', Null: 'YES', Key: '', Default: null, Extra: '' }));
+      const count = res.rows.length;
+      return { ok: true, type: 'ok', table: newTbl, affectedRows: count, output: `Query OK, ${count} ${count === 1 ? 'row' : 'rows'} affected (0.00 sec)` };
+    }
+
+    execDropTable(sql) {
+      const m = /^drop\s+table\s+(if\s+exists\s+)?([`a-zA-Z0-9_]+)$/i.exec(sql);
+      if (!m) {
+        throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${sql.slice(0, 35)}'` };
+      }
+      const ifExists = Boolean(m[1]);
+      const tbl = m[2].replace(/`/g, '').toLowerCase();
+      if (!this.tables[tbl]) {
+        if (ifExists) return { ok: true, type: 'ok', output: 'Query OK, 0 rows affected, 1 warning (0.00 sec)' };
+        throw { code: 1051, sqlState: '42S02', message: `Unknown table 'library_db.${tbl}'` };
+      }
+      if ((tbl === 'books' || tbl === 'members') && this.tables.transactions) {
+        throw { code: 3730, sqlState: 'HY000', message: `Cannot drop table '${tbl}' referenced by a foreign key constraint on table 'transactions'.` };
+      }
+      delete this.tables[tbl];
+      delete this.meta[tbl];
+      return { ok: true, type: 'ok', table: tbl, output: 'Query OK, 0 rows affected (0.00 sec)' };
+    }
+
+    execAlterTable(sql) {
+      let m = /^alter\s+table\s+([`a-zA-Z0-9_]+)\s+add\s+(?:column\s+)?([`a-zA-Z0-9_]+)\s+([\s\S]+)$/i.exec(sql);
+      if (m) {
+        const tbl = m[1].replace(/`/g, '').toLowerCase();
+        const col = m[2].replace(/`/g, '');
+        const typeStr = m[3].trim();
+        if (!this.tables[tbl]) throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${tbl}' doesn't exist` };
+        if (this.getTableColumns(tbl).includes(col)) throw { code: 1060, sqlState: '42S21', message: `Duplicate column name '${col}'` };
+        this.meta[tbl].push({ Field: col, Type: typeStr.toLowerCase(), Null: 'YES', Key: '', Default: null, Extra: '' });
+        this.tables[tbl].forEach((r) => { r[col] = null; });
+        return { ok: true, type: 'ok', table: tbl, action: 'add', output: 'Query OK, 0 rows affected (0.00 sec)\nRecords: 0  Duplicates: 0  Warnings: 0' };
+      }
+
+      m = /^alter\s+table\s+([`a-zA-Z0-9_]+)\s+drop\s+(?:column\s+)?([`a-zA-Z0-9_]+)$/i.exec(sql);
+      if (m) {
+        const tbl = m[1].replace(/`/g, '').toLowerCase();
+        const col = m[2].replace(/`/g, '');
+        if (!this.tables[tbl]) throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${tbl}' doesn't exist` };
+        if (!this.getTableColumns(tbl).includes(col)) throw { code: 1091, sqlState: '42000', message: `Can't DROP '${col}'; check that column/key exists` };
+        this.meta[tbl] = this.meta[tbl].filter((c) => c.Field !== col);
+        this.tables[tbl].forEach((r) => { delete r[col]; });
+        return { ok: true, type: 'ok', table: tbl, action: 'drop', output: 'Query OK, 0 rows affected (0.00 sec)\nRecords: 0  Duplicates: 0  Warnings: 0' };
+      }
+
+      m = /^alter\s+table\s+([`a-zA-Z0-9_]+)\s+modify\s+(?:column\s+)?([`a-zA-Z0-9_]+)\s+([\s\S]+)$/i.exec(sql);
+      if (m) {
+        const tbl = m[1].replace(/`/g, '').toLowerCase();
+        const col = m[2].replace(/`/g, '');
+        const typeStr = m[3].trim();
+        if (!this.tables[tbl]) throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${tbl}' doesn't exist` };
+        const colMeta = this.meta[tbl].find((c) => c.Field === col);
+        if (!colMeta) throw { code: 1054, sqlState: '42S22', message: `Unknown column '${col}' in '${tbl}'` };
+        colMeta.Type = typeStr.toLowerCase();
+        return { ok: true, type: 'ok', table: tbl, action: 'modify', output: 'Query OK, 0 rows affected (0.00 sec)\nRecords: 0  Duplicates: 0  Warnings: 0' };
+      }
+
+      throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${sql.slice(0, 35)}'` };
+    }
+
+    execTruncate(sql) {
+      const m = /^truncate\s+(?:table\s+)?([`a-zA-Z0-9_]+)$/i.exec(sql);
+      if (!m) {
+        throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${sql.slice(0, 35)}'` };
+      }
+      const tbl = m[1].replace(/`/g, '').toLowerCase();
+      if (!this.tables[tbl]) {
+        throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${tbl}' doesn't exist` };
+      }
+      if (tbl === 'books' || tbl === 'members') {
+        throw {
+          code: 1701,
+          sqlState: '42000',
+          message: `Cannot truncate a table referenced in a foreign key constraint (\`library_db\`.\`transactions\`, CONSTRAINT \`fk_transactions_${tbl === 'books' ? 'book' : 'member'}\`)`
+        };
+      }
+      this.tables[tbl] = [];
+      if (tbl === 'transactions') this.nextTransactionId = 1;
+      return { ok: true, type: 'ok', table: tbl, output: 'Query OK, 0 rows affected (0.00 sec)' };
+    }
+
     execSelect(sql) {
-      const m = /^select\s+([\s\S]+?)\s+from\s+([`a-zA-Z0-9_]+)(?:\s+(?:as\s+)?([a-zA-Z0-9_]+))?(?:\s+where\s+([\s\S]+?))?(?:\s+order\s+by\s+([\s\S]+?))?(?:\s+limit\s+(\d+))?$/i.exec(sql);
+      // Catch SQL Server SELECT ... INTO newtable FROM ... syntax and give helpful MySQL tip
+      const intoMatch = /^select\s+([\s\S]+?)\s+into\s+([`a-zA-Z0-9_]+)\s+from\s+/i.exec(sql);
+      if (intoMatch) {
+        throw {
+          code: 1327,
+          sqlState: '42000',
+          message: `Undeclared variable: ${intoMatch[2]} (Note: SELECT ... INTO newtable is SQL Server syntax. In MySQL, use: CREATE TABLE ${intoMatch[2]} AS SELECT ... FROM ...)`
+        };
+      }
+
+      const m = /^select\s+(distinct\s+)?([\s\S]+?)\s+from\s+([\s\S]+?)(?:\s+where\s+([\s\S]+?))?(?:\s+order\s+by\s+([\s\S]+?))?(?:\s+limit\s+(\d+))?$/i.exec(sql);
       if (!m) {
         throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${sql.slice(0, 35)}'` };
       }
 
-      const selectPart = m[1].trim();
-      const tbl = m[2].replace(/`/g, '').toLowerCase();
+      const isDistinct = Boolean(m[1]);
+      const selectPart = m[2].trim();
+      const fromPart = m[3].trim();
       const whereClause = m[4] ? m[4].trim() : null;
       const orderClause = m[5] ? m[5].trim() : null;
       const limit = m[6] ? Number(m[6]) : null;
 
-      if (!this.tables[tbl]) {
-        throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${tbl}' doesn't exist` };
+      // Parse base table/view + optional JOINs
+      const joinRegex = /\s+(inner\s+join|left\s+(?:outer\s+)?join|right\s+(?:outer\s+)?join|join)\s+([`a-zA-Z0-9_]+)(?:\s+(?:as\s+)?([a-zA-Z0-9_]+))?\s+on\s+([^\s]+\s*=\s*[^\s]+)/ig;
+      const firstJoinIdx = fromPart.search(/\s+(?:inner\s+join|left\s+(?:outer\s+)?join|right\s+(?:outer\s+)?join|join)\s+/i);
+      const basePart = (firstJoinIdx === -1 ? fromPart : fromPart.slice(0, firstJoinIdx)).trim();
+      const baseMatch = /^([`a-zA-Z0-9_]+)(?:\s+(?:as\s+)?([a-zA-Z0-9_]+))?$/i.exec(basePart);
+      if (!baseMatch) {
+        throw { code: 1064, sqlState: '42000', message: `You have an error in your SQL syntax near '${basePart}'` };
       }
 
-      const allCols = this.getTableColumns(tbl);
-      let cols;
-      if (selectPart === '*' || selectPart === `${m[3]}.*`) {
-        cols = allCols;
+      const baseName = baseMatch[1].replace(/`/g, '').toLowerCase();
+      const baseAlias = (baseMatch[2] || baseName).toLowerCase();
+
+      let baseRows;
+      let baseCols;
+      if (this.views[baseName]) {
+        const vRes = this.execSelect(this.views[baseName]);
+        baseRows = vRes.rows;
+        baseCols = vRes.columns;
+      } else if (this.tables[baseName]) {
+        baseRows = this.tables[baseName];
+        baseCols = this.getTableColumns(baseName);
       } else {
-        cols = splitTopLevel(selectPart, ',').map((c) => {
-          const clean = c.replace(/`/g, '').split('.').pop().trim();
-          if (!allCols.includes(clean)) {
-            throw { code: 1054, sqlState: '42S22', message: `Unknown column '${clean}' in 'field list'` };
+        throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${baseName}' doesn't exist` };
+      }
+
+      const joins = [];
+      if (firstJoinIdx !== -1) {
+        const joinStr = fromPart.slice(firstJoinIdx);
+        let jm;
+        while ((jm = joinRegex.exec(joinStr)) !== null) {
+          const jType = jm[1].toUpperCase();
+          const jTbl = jm[2].replace(/`/g, '').toLowerCase();
+          const jAlias = (jm[3] || jTbl).toLowerCase();
+          const onParts = jm[4].split('=').map((s) => s.trim().replace(/`/g, ''));
+          if (!this.tables[jTbl]) {
+            throw { code: 1146, sqlState: '42S02', message: `Table 'library_db.${jTbl}' doesn't exist` };
           }
-          return clean;
+          joins.push({ jType, jTbl, jAlias, leftKey: onParts[0], rightKey: onParts[1] });
+        }
+      }
+
+      // Build combined rows with qualified keys (alias.col) AND unqualified keys (col)
+      let workingRows = baseRows.map((r) => {
+        const qualified = {};
+        const flat = {};
+        for (const c of baseCols) {
+          qualified[`${baseAlias}.${c}`] = r[c];
+          qualified[`${baseName}.${c}`] = r[c];
+          flat[c] = r[c];
+        }
+        return { qualified, flat };
+      });
+
+      const availableAliases = { [baseAlias]: baseCols, [baseName]: baseCols };
+
+      for (const j of joins) {
+        const jCols = this.getTableColumns(j.jTbl);
+        availableAliases[j.jAlias] = jCols;
+        availableAliases[j.jTbl] = jCols;
+        const nextRows = [];
+        const isLeft = j.jType.startsWith('LEFT');
+
+        for (const row of workingRows) {
+          let matchedAny = false;
+          for (const jr of this.tables[j.jTbl]) {
+            const candidateQual = { ...row.qualified };
+            for (const c of jCols) {
+              candidateQual[`${j.jAlias}.${c}`] = jr[c];
+              candidateQual[`${j.jTbl}.${c}`] = jr[c];
+            }
+            const lVal = candidateQual[j.leftKey.toLowerCase()] ?? candidateQual[j.leftKey] ?? row.flat[j.leftKey.split('.').pop()];
+            const rVal = candidateQual[j.rightKey.toLowerCase()] ?? candidateQual[j.rightKey] ?? jr[j.rightKey.split('.').pop()];
+            if (lVal !== undefined && lVal !== null && lVal === rVal) {
+              matchedAny = true;
+              const flat = { ...row.flat };
+              for (const c of jCols) flat[c] = jr[c];
+              nextRows.push({ qualified: candidateQual, flat });
+            }
+          }
+          if (isLeft && !matchedAny) {
+            const candidateQual = { ...row.qualified };
+            const flat = { ...row.flat };
+            for (const c of jCols) {
+              candidateQual[`${j.jAlias}.${c}`] = null;
+              candidateQual[`${j.jTbl}.${c}`] = null;
+              if (!(c in flat)) flat[c] = null;
+            }
+            nextRows.push({ qualified: candidateQual, flat });
+          }
+        }
+        workingRows = nextRows;
+      }
+
+      // Filter WHERE
+      if (whereClause) {
+        workingRows = workingRows.filter((w) => this.evalCondition({ ...w.flat, ...w.qualified }, whereClause, joins.length ? null : baseName));
+      }
+
+      // Project SELECT columns (supports aliases `AS foo`)
+      let outCols = [];
+      let projectedRows = [];
+
+      if (selectPart === '*') {
+        if (joins.length === 0) {
+          outCols = baseCols;
+          projectedRows = workingRows.map((w) => {
+            const o = {};
+            for (const c of outCols) o[c] = w.flat[c];
+            return o;
+          });
+        } else {
+          outCols = workingRows[0] ? Object.keys(workingRows[0].flat) : baseCols;
+          projectedRows = workingRows.map((w) => ({ ...w.flat }));
+        }
+      } else {
+        const specs = splitTopLevel(selectPart, ',').map((rawCol) => {
+          const asMatch = /^([\s\S]+?)\s+as\s+([`a-zA-Z0-9_]+)$/i.exec(rawCol.trim());
+          const expr = (asMatch ? asMatch[1] : rawCol).replace(/`/g, '').trim();
+          const outName = (asMatch ? asMatch[2] : expr.split('.').pop()).replace(/`/g, '').trim();
+          return { expr, outName };
+        });
+
+        outCols = specs.map((s) => s.outName);
+        projectedRows = workingRows.map((w) => {
+          const o = {};
+          for (const s of specs) {
+            const keyLower = s.expr.toLowerCase();
+            if (s.expr in w.qualified) o[s.outName] = w.qualified[s.expr];
+            else if (keyLower in w.qualified) o[s.outName] = w.qualified[keyLower];
+            else if (s.expr in w.flat) o[s.outName] = w.flat[s.expr];
+            else {
+              const bare = s.expr.split('.').pop();
+              if (bare in w.flat) o[s.outName] = w.flat[bare];
+              else throw { code: 1054, sqlState: '42S22', message: `Unknown column '${s.expr}' in 'field list'` };
+            }
+          }
+          return o;
         });
       }
 
-      let rows = this.tables[tbl].filter((r) => this.evalCondition(r, whereClause, tbl));
+      if (isDistinct) {
+        const seen = new Set();
+        projectedRows = projectedRows.filter((r) => {
+          const key = JSON.stringify(r);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      }
 
       if (orderClause) {
         const parts = orderClause.split(/\s+/);
         const orderCol = parts[0].replace(/`/g, '').split('.').pop();
-        if (!allCols.includes(orderCol)) {
-          throw { code: 1054, sqlState: '42S22', message: `Unknown column '${orderCol}' in 'order clause'` };
-        }
         const desc = parts[1] && parts[1].toUpperCase() === 'DESC';
-        rows = [...rows].sort((a, b) => {
+        projectedRows = [...projectedRows].sort((a, b) => {
           const va = a[orderCol];
           const vb = b[orderCol];
           if (va === vb) return 0;
-          if (va === null) return 1;
-          if (vb === null) return -1;
+          if (va === null || va === undefined) return 1;
+          if (vb === null || vb === undefined) return -1;
           return (va < vb ? -1 : 1) * (desc ? -1 : 1);
         });
       }
 
       if (limit !== null) {
-        rows = rows.slice(0, limit);
+        projectedRows = projectedRows.slice(0, limit);
       }
 
       return {
         ok: true,
         type: 'table',
-        table: tbl,
-        rowCount: rows.length,
-        rows,
-        output: formatAsciiTable(rows, cols)
+        table: baseName,
+        hasJoin: joins.length > 0,
+        columns: outCols,
+        rowCount: projectedRows.length,
+        rows: projectedRows,
+        output: formatAsciiTable(projectedRows, outCols)
       };
     }
 
